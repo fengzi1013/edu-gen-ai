@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EduGenAI - 教育交互网页平台</title>
+  <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css" />
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 导航栏 -->
+    <header class="navbar">
+      <div class="container">
+        <div class="nav-brand">EduGenAI</div>
+        <nav class="nav-links">
+          <a href="#cases" @click="currentView = 'cases'">案例库</a>
+          <a href="#create" @click="currentView = 'create'">创建案例</a>
+          <a href="#feedback" @click="currentView = 'feedback'" v-if="user">我的反馈</a>
+          <a href="#profile" @click="currentView = 'profile'" v-if="user">{{ user.username }}</a>
+          <button class="btn-login" @click="showLogin = true" v-if="!user">登录</button>
+          <button class="btn-logout" @click="logout" v-if="user">退出</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- 主要内容 -->
+    <main class="main-content">
+      <!-- 案例库 -->
+      <section v-if="currentView === 'cases'" class="view-section">
+        <div class="section-header">
+          <h1>📚 案例库</h1>
+          <div class="search-box">
+            <input type="text" v-model="searchKeyword" placeholder="搜索案例..." @keyup.enter="searchCases">
+            <button @click="searchCases">搜索</button>
+          </div>
+        </div>
+        <div class="cases-grid">
+          <div class="case-card" v-for="c in cases" :key="c.id" @click="viewCase(c)">
+            <div class="case-title">{{ c.title }}</div>
+            <div class="case-desc">{{ c.description || '暂无描述' }}</div>
+            <div class="case-meta">
+              <span>👤 {{ c.username || '匿名' }}</span>
+              <span>📅 {{ formatDate(c.created_at) }}</span>
+            </div>
+          </div>
+        </div>
+        <div v-if="cases.length === 0" class="empty-state">
+          暂无案例，快去创建一个吧！
+        </div>
+      </section>
+
+      <!-- 创建案例 -->
+      <section v-if="currentView === 'create'" class="view-section">
+        <div class="section-header">
+          <h1>✨ AI 生成交互网页</h1>
+        </div>
+        <div class="create-form" v-if="user">
+          <div class="form-group">
+            <label>上传教材 PDF</label>
+            <input type="file" accept=".pdf" @change="handlePdfUpload" ref="pdfInput">
+            <div class="form-hint">支持 PDF 格式，AI 将自动分析内容生成交互式网页</div>
+          </div>
+          
+          <div class="usage-info" v-if="dailyUsage !== null">
+            今日剩余次数: <strong>{{ dailyUsage }}</strong> / {{ dailyLimit }}
+            <span class="hint">(配置 API Key 可解锁无限次数)</span>
+          </div>
+
+          <button class="btn-primary" @click="generateFromPdf" :disabled="!selectedPdf || generating">
+            {{ generating ? '生成中...' : '🚀 开始生成' }}
+          </button>
+
+          <div class="generated-result" v-if="generatedHtml">
+            <h3>生成结果</h3>
+            <iframe :srcdoc="generatedHtml" class="preview-frame"></iframe>
+            <div class="result-actions">
+              <button @click="saveCase">💾 保存到我的案例</button>
+              <button @click="downloadHtml">📥 下载 HTML</button>
+            </div>
+          </div>
+        </div>
+        <div v-else class="login-prompt">
+          <p>请先登录后再创建案例</p>
+          <button class="btn-login" @click="showLogin = true">登录</button>
+        </div>
+      </section>
+
+      <!-- 案例预览 -->
+      <section v-if="currentView === 'preview'" class="view-section">
+        <div class="preview-header">
+          <button @click="currentView = 'cases'">← 返回</button>
+          <h2>{{ previewCase.title }}</h2>
+          <div class="preview-actions" v-if="user && user.id === previewCase.user_id">
+            <button @click="copyCase">📋 复制</button>
+            <button @click="deleteCase">🗑️ 删除</button>
+          </div>
+        </div>
+        <div class="case-preview">
+          <iframe :srcdoc="previewCase.html_content"></iframe>
+        </div>
+        
+        <!-- 反馈表单 -->
+        <div class="feedback-section">
+          <h3>💬 学生反馈</h3>
+          <div class="feedback-form">
+            <input type="text" v-model="feedbackName" placeholder="你的名字（可选）">
+            <textarea v-model="feedbackContent" placeholder="写下你的反馈..."></textarea>
+            <button @click="submitFeedback">提交反馈</button>
+          </div>
+          <div class="feedback-list" v-if="feedbacks.length">
+            <div class="feedback-item" v-for="f in feedbacks" :key="f.id">
+              <strong>{{ f.data.name || '匿名' }}</strong>
+              <p>{{ f.data.content }}</p>
+              <span class="feedback-time">{{ formatDate(f.created_at) }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 我的反馈 -->
+      <section v-if="currentView === 'feedback'" class="view-section">
+        <div class="section-header">
+          <h1>📊 我的反馈统计</h1>
+        </div>
+        <div class="my-cases-list">
+          <div class="my-case-item" v-for="c in myCases" :key="c.id" @click="viewCaseStats(c)">
+            <div class="case-title">{{ c.title }}</div>
+            <div class="case-stats">
+              <span>收到反馈: <strong>{{ c.feedback_count || 0 }}</strong> 条</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 个人设置 -->
+      <section v-if="currentView === 'profile'" class="view-section">
+        <div class="section-header">
+          <h1>⚙️ 个人设置</h1>
+        </div>
+        <div class="profile-form">
+          <div class="form-group">
+            <label>用户名</label>
+            <input type="text" v-model="user.username" disabled>
+          </div>
+          <div class="form-group">
+            <label>API Key</label>
+            <input type="password" v-model="userApiKey" placeholder="配置你的 API Key">
+            <div class="form-hint">配置后使用 AI 功能不受次数限制。支持 DeepSeek / OpenAI 等</div>
+            <button @click="saveApiKey" class="btn-secondary">保存</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 登录/注册弹窗 -->
+    <div class="modal" v-if="showLogin">
+      <div class="modal-content">
+        <h2>{{ isRegister ? '注册' : '登录' }}</h2>
+        <div class="form-group">
+          <input type="text" v-model="loginForm.username" placeholder="用户名">
+        </div>
+        <div class="form-group">
+          <input type="password" v-model="loginForm.password" placeholder="密码">
+        </div>
+        <div class="form-group" v-if="isRegister">
+          <input type="email" v-model="loginForm.email" placeholder="邮箱（可选）">
+        </div>
+        <div class="modal-actions">
+          <button @click="submitAuth" class="btn-primary">
+            {{ isRegister ? '注册' : '登录' }}
+          </button>
+          <button @click="isRegister = !isRegister" class="btn-text">
+            {{ isRegister ? '已有账号？登录' : '没有账号？注册' }}
+          </button>
+        </div>
+        <button class="modal-close" @click="showLogin = false">×</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
